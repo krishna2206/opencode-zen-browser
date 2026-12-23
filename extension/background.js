@@ -3,10 +3,20 @@ const HOST_NAME = "opencode_zen_browser";
 let port = null;
 let reconnectTimer = null;
 let readOnly = false;
+let allowForeground = false;
 
 const attachedTabs = new Set();
 const agentOpenedTabs = new Set();
 const attachedWindows = new Set();
+
+// Tabs an agent click or submit may still open: opener tabId -> deadline (ms epoch)
+const AGENT_ACTION_GRACE_MS = 3000;
+const agentActionDeadlines = new Map();
+const tabsToSendBack = new Set();
+const windowsToSendBack = new Set();
+let focusedWindowId = browser.windows.WINDOW_ID_NONE;
+let previousWindowId = browser.windows.WINDOW_ID_NONE;
+let blurredAt = null;
 
 const MAX_NETWORK_ENTRIES_PER_TAB = 80;
 const networkLogs = new Map();
@@ -172,6 +182,7 @@ async function getPopupState() {
   return {
     bridgeConnected: port !== null,
     readOnly,
+    allowForeground,
     windowId,
     windowAttached: windowId !== null && attachedWindows.has(windowId),
     attachedCount: attachedTabs.size,
@@ -180,7 +191,7 @@ async function getPopupState() {
   };
 }
 
-async function requireAttachedTab(tabId) {
+async function requireAttachedTab(tabId, { load = true } = {}) {
   if (typeof tabId !== "number") {
     throw makeError("INVALID_PARAMS", "tabId (number) is required");
   }
@@ -195,7 +206,7 @@ async function requireAttachedTab(tabId) {
     if (!isScriptableUrl(tab.url)) {
       throw makeError("UNSUPPORTED_URL", `Tab ${tabId} URL (${tab.url}) cannot be scripted`);
     }
-    return tab;
+    return load ? await ensureTabLoaded(tab) : tab;
   } catch (err) {
     attachedTabs.delete(tabId);
     agentOpenedTabs.delete(tabId);
@@ -203,7 +214,91 @@ async function requireAttachedTab(tabId) {
   }
 }
 
+// Unloaded tabs report status "complete" but have no page to script or capture.
+// Restoring one fires an early "complete" too: only the one after "loading" counts.
+async function ensureTabLoaded(tab) {
+  if (!tab.discarded) return tab;
+  return new Promise((resolve, reject) => {
+    let loading = false;
+    const finish = () => {
+      clearTimeout(timer);
+      browser.tabs.onUpdated.removeListener(onUpdated);
+      browser.tabs.get(tab.id).then(resolve, reject);
+    };
+    const onUpdated = (updatedId, { status }) => {
+      if (updatedId !== tab.id) return;
+      if (status === "loading") loading = true;
+      else if (status === "complete" && loading) finish();
+    };
+    const timer = setTimeout(finish, 15000);
+    browser.tabs.onUpdated.addListener(onUpdated);
+    browser.tabs.reload(tab.id).catch(finish);
+  });
+}
+
+async function openAgentTab(createProperties) {
+  const created = await browser.tabs.create({ active: false, ...createProperties });
+  attachedTabs.add(created.id);
+  agentOpenedTabs.add(created.id);
+  await updateBadgeForTab(created.id);
+  return created;
+}
+
+function noteAgentAction(tabId) {
+  agentActionDeadlines.set(tabId, Date.now() + AGENT_ACTION_GRACE_MS);
+}
+
+function hasRecentAgentAction(tabId) {
+  return Date.now() <= (agentActionDeadlines.get(tabId) ?? 0);
+}
+
+// Popup windows do not report their opener, so any recent agent action counts for them
+async function isPopupFromAgentAction(tab) {
+  if (tab.openerTabId !== undefined) return false;
+  if (![...agentActionDeadlines.keys()].some(hasRecentAgentAction)) return false;
+  const win = await browser.windows.get(tab.windowId).catch(() => null);
+  return win?.type === "popup";
+}
+
+// Pages can still open a tab or popup in front themselves (window.open, form targets).
+// Forgotten quickly, so the user can go to that tab later without being sent back.
+function giveFocusBack(tab) {
+  if (tab.openerTabId !== undefined) {
+    tabsToSendBack.add(tab.id);
+    setTimeout(() => tabsToSendBack.delete(tab.id), 1000);
+  } else if (focusedWindowId === tab.windowId) {
+    focusPreviousWindow();
+  } else {
+    windowsToSendBack.add(tab.windowId);
+    setTimeout(() => windowsToSendBack.delete(tab.windowId), 1000);
+  }
+}
+
+function focusPreviousWindow() {
+  if (previousWindowId === browser.windows.WINDOW_ID_NONE) return;
+  browser.windows.update(previousWindowId, { focused: true }).catch(() => {});
+}
+
+// Timed from here: timers are clamped to 1s in hidden pages
+async function waitForStableRender(tabId) {
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await delay(150);
+  await Promise.race([
+    browser.tabs.sendMessage(tabId, { type: "zen:prepareCapture" }).catch(() => {}),
+    delay(2500),
+  ]);
+}
+
+async function captureTabImage(tab) {
+  const png = await browser.tabs.captureTab(tab.id, { format: "png" });
+  if (png.length <= 850_000) return { mimeType: "image/png", dataUrl: png };
+  const jpeg = await browser.tabs.captureTab(tab.id, { format: "jpeg", quality: 85 });
+  return { mimeType: "image/jpeg", dataUrl: jpeg };
+}
+
 async function ensureContentScript(tabId) {
+  // Hidden pages barely render: warming runs their animations and observers for ~2s without showing them
+  await browser.tabs.warmup(tabId).catch(() => {});
   await browser.scripting.executeScript({
     target: { tabId },
     files: ["content.js"],
@@ -308,28 +403,24 @@ async function handleRpcRequest(method, params) {
     }
 
     if (typeof params.tabId === "number") {
-      await requireAttachedTab(params.tabId);
+      await requireAttachedTab(params.tabId, { load: false });
       await browser.tabs.update(params.tabId, {
         url,
-        ...(typeof params.active === "boolean" ? { active: params.active } : {}),
+        ...(allowForeground && params.active === true ? { active: true } : {}),
       });
       const updated = await waitForTabComplete(params.tabId);
       return formatTabInfo(updated || (await browser.tabs.get(params.tabId)));
     }
 
     const ctx = await resolveDefaultTargetContext(params.windowId);
-    const created = await browser.tabs.create({
+    const created = await openAgentTab({
       url,
-      active: typeof params.active === "boolean" ? params.active : false,
+      active: allowForeground && params.active === true,
       ...(ctx.windowId !== undefined ? { windowId: ctx.windowId } : {}),
       ...(ctx.cookieStoreId && ctx.cookieStoreId !== "firefox-default"
         ? { cookieStoreId: ctx.cookieStoreId }
         : {}),
     });
-
-    attachedTabs.add(created.id);
-    agentOpenedTabs.add(created.id);
-    await updateBadgeForTab(created.id);
 
     const loaded = await waitForTabComplete(created.id);
     return formatTabInfo(loaded || created);
@@ -337,7 +428,7 @@ async function handleRpcRequest(method, params) {
 
   if (method === "tabs.close") {
     const tabId = params?.tabId;
-    await requireAttachedTab(tabId);
+    await requireAttachedTab(tabId, { load: false });
     networkLogs.delete(tabId);
     if (agentOpenedTabs.has(tabId)) {
       attachedTabs.delete(tabId);
@@ -411,11 +502,24 @@ async function handleRpcRequest(method, params) {
     await ensureContentScript(tab.id);
 
     let actionResult;
+    if (action === "click" || action === "type") noteAgentAction(tab.id);
     if (action === "click") {
-      actionResult = await browser.tabs.sendMessage(tab.id, {
+      const { newTabUrl, ...clicked } = await browser.tabs.sendMessage(tab.id, {
         type: "zen:click",
         ref: params?.ref,
+        interceptNewTab: !allowForeground,
       });
+      actionResult = clicked;
+      if (newTabUrl) {
+        const created = await openAgentTab({
+          url: newTabUrl,
+          windowId: tab.windowId,
+          cookieStoreId: tab.cookieStoreId,
+        });
+        const loaded = await waitForTabComplete(created.id);
+        actionResult.openedTabId = created.id;
+        actionResult.openedUrl = loaded?.url || newTabUrl;
+      }
     } else if (action === "type") {
       actionResult = await browser.tabs.sendMessage(tab.id, {
         type: "zen:type",
@@ -446,7 +550,7 @@ async function handleRpcRequest(method, params) {
     const tab = await requireAttachedTab(params?.tabId);
     let previousActiveId = null;
 
-    if (!tab.active) {
+    if (allowForeground && !tab.active) {
       const activeInWin = await browser.tabs.query({ windowId: tab.windowId, active: true });
       previousActiveId = activeInWin[0]?.id ?? null;
       await browser.tabs.update(tab.id, { active: true });
@@ -454,26 +558,21 @@ async function handleRpcRequest(method, params) {
     }
 
     try {
-      let mimeType = "image/png";
-      let dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-      if (dataUrl.length > 850_000) {
-        dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, {
-          format: "jpeg",
-          quality: 85,
-        });
-        mimeType = "image/jpeg";
-      }
+      await ensureContentScript(tab.id);
+      await waitForStableRender(tab.id);
       return {
         tabId: tab.id,
         windowId: tab.windowId,
         title: tab.title,
         url: tab.url,
-        mimeType,
-        dataUrl,
+        ...(await captureTabImage(tab)),
       };
     } finally {
-      if (previousActiveId !== null && previousActiveId !== tab.id) {
-        await browser.tabs.update(previousActiveId, { active: true }).catch(() => {});
+      if (previousActiveId !== null) {
+        const current = await browser.tabs.get(tab.id).catch(() => null);
+        if (current?.active) {
+          await browser.tabs.update(previousActiveId, { active: true }).catch(() => {});
+        }
       }
     }
   }
@@ -510,7 +609,7 @@ async function handleRpcRequest(method, params) {
   }
 
   if (method === "tabs.network") {
-    const tab = await requireAttachedTab(params?.tabId);
+    const tab = await requireAttachedTab(params?.tabId, { load: false });
     const filter = typeof params?.filter === "string" ? params.filter.trim().toLowerCase() : "";
     const limit = Math.min(Math.max(Number(params?.limit) || 25, 1), MAX_NETWORK_ENTRIES_PER_TAB);
     const rawList = networkLogs.get(tab.id) || [];
@@ -642,6 +741,8 @@ browser.runtime.onMessage.addListener((message) => {
     } else if (message.type === "popup:setReadOnly") {
       readOnly = Boolean(message.readOnly);
       await refreshAllBadges();
+    } else if (message.type === "popup:setAllowForeground") {
+      allowForeground = Boolean(message.allowForeground);
     } else if (message.type === "popup:detachAll") {
       attachedTabs.clear();
       attachedWindows.clear();
@@ -653,8 +754,14 @@ browser.runtime.onMessage.addListener((message) => {
   })();
 });
 
-browser.tabs.onCreated.addListener((tab) => {
-  if (attachedWindows.has(tab.windowId) && isScriptableUrl(tab.url)) {
+browser.tabs.onCreated.addListener(async (tab) => {
+  // No await before giveFocusBack for a tab with an opener: it is activated right after
+  if (hasRecentAgentAction(tab.openerTabId) || (await isPopupFromAgentAction(tab))) {
+    attachedTabs.add(tab.id);
+    agentOpenedTabs.add(tab.id);
+    updateBadgeForTab(tab.id);
+    if (!allowForeground) giveFocusBack(tab);
+  } else if (attachedWindows.has(tab.windowId) && isScriptableUrl(tab.url)) {
     attachedTabs.add(tab.id);
     updateBadgeForTab(tab.id);
   }
@@ -674,15 +781,38 @@ browser.tabs.onRemoved.addListener((tabId) => {
   attachedTabs.delete(tabId);
   agentOpenedTabs.delete(tabId);
   networkLogs.delete(tabId);
+  agentActionDeadlines.delete(tabId);
+  tabsToSendBack.delete(tabId);
 });
 
-browser.tabs.onActivated.addListener(({ tabId }) => {
+browser.tabs.onActivated.addListener(({ tabId, previousTabId }) => {
   updateBadgeForTab(tabId);
+  if (tabsToSendBack.delete(tabId) && previousTabId !== undefined) {
+    browser.tabs.update(previousTabId, { active: true }).catch(() => {});
+  }
+});
+
+browser.windows.onFocusChanged.addListener((windowId) => {
+  // Switching between Zen windows briefly reports "none"; a longer gap means another app was in front
+  if (windowId === browser.windows.WINDOW_ID_NONE) {
+    blurredAt = Date.now();
+    return;
+  }
+  const cameFromZen = blurredAt === null || Date.now() - blurredAt < 500;
+  previousWindowId = cameFromZen ? focusedWindowId : browser.windows.WINDOW_ID_NONE;
+  focusedWindowId = windowId;
+  blurredAt = null;
+  if (windowsToSendBack.delete(windowId)) focusPreviousWindow();
 });
 
 browser.windows.onRemoved.addListener((windowId) => {
+  windowsToSendBack.delete(windowId);
   attachedWindows.delete(windowId);
 });
+
+browser.windows.getLastFocused().then((win) => {
+  if (win.focused) focusedWindowId = win.id;
+}).catch(() => {});
 
 connectBridge();
 refreshAllBadges();

@@ -7,6 +7,8 @@ description: Use the zen-browser CLI to inspect and interact with attached tabs 
 
 Controls only the Zen Browser tabs explicitly attached by the user (or opened via `zen-browser open`). Unattached tabs remain invisible. Respects the extension's Read-only popup switch (blocks `click`, `type`, `back`, and non-`GET`/`HEAD` `fetch`).
 
+The user keeps browsing while you work, so stay in the background: every command, `screenshot` included, works on background tabs without taking their focus. Use `open --active` only when the user explicitly asks to be shown a page (it is ignored unless they enabled foreground tabs in the extension popup).
+
 ## Workflow
 
 1. Inspect currently attached tabs:
@@ -53,5 +55,6 @@ Controls only the Zen Browser tabs explicitly attached by the user (or opened vi
 - Combine sequential steps in one shell command with `&&` to save turns.
 - `zen-browser scroll down` automatically scrolls an open modal/dialog if it has a scrollable container; for a specific side panel or list (e.g. comments pane), pass `--ref <@ref>` targeting any element inside that panel to scroll its nearest scrollable ancestor.
 - For long pages or comment threads, raise `--max-chars 20000` on `snapshot` (DOM text inside the open dialog is returned without needing to scroll if already loaded) and click "View more" / filter controls before scrolling.
-- If multiple tabs are attached and none is uniquely active, pass `--tab <id>` explicitly.
+- Without `--tab`, commands target the only attached tab, else the only tab you opened, else the active tab. Pass `--tab <id>` whenever several tabs are attached.
+- A click that opens a new tab opens it in the background, already attached: use the returned `openedTabId`, or run `zen-browser tabs`.
 - If `zen-browser` reports the bridge is unavailable, ensure Zen Browser is running, the extension is installed, and `node host/install.mjs` was run on this machine.

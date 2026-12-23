@@ -50,7 +50,7 @@ export default Plugin.define({
       tools.namespace({
         name: "zen",
         description:
-          "Explore and interact with attached Zen Browser tabs (tabs, open, snapshot, interact, fetch, network, screenshot, close). Use in Code Mode to batch navigation, clicks, waits, passive network inspection, authenticated same-site requests and snapshots into a single execute call.",
+          "Explore and interact with attached Zen Browser tabs (tabs, open, snapshot, interact, fetch, network, screenshot, close). Use in Code Mode to batch navigation, clicks, waits, passive network inspection, authenticated same-site requests and snapshots into a single execute call. The user keeps browsing while you work: everything, screenshots included, runs in background tabs without taking their focus.",
       });
 
       tools.add({
@@ -78,7 +78,7 @@ export default Plugin.define({
         name: "open",
         options: ZEN_OPTIONS,
         description:
-          "Open an http(s) URL in Zen Browser (defaults to a background tab in the attached window/container), or navigate an already-attached tab.",
+          "Open an http(s) URL in a background Zen Browser tab (in the attached window/container), or navigate an already-attached tab. Every other tool works on background tabs, so never bring one to the front to read, click or capture it.",
         input: Schema.Struct({
           url: Schema.String.annotate({ description: "Target http:// or https:// URL" }),
           tabId: Schema.optional(
@@ -90,7 +90,10 @@ export default Plugin.define({
             Schema.Number.annotate({ description: "Target Zen windowId when opening a new tab" })
           ),
           active: Schema.optional(
-            Schema.Boolean.annotate({ description: "Focus the opened tab (default false)" })
+            Schema.Boolean.annotate({
+              description:
+                "Leave unset. Set true only when the user explicitly asks to be shown the page; ignored unless they enabled foreground tabs in the extension popup.",
+            })
           ),
         }),
         output: TabOutput,
@@ -112,7 +115,8 @@ export default Plugin.define({
         input: Schema.Struct({
           tabId: Schema.optional(
             Schema.Number.annotate({
-              description: "Attached tabId (optional if only one tab is attached or active)",
+              description:
+                "Attached tabId (defaults to the only attached tab, else the only agent-opened tab, else the active tab)",
             })
           ),
           mode: Schema.optional(
@@ -179,7 +183,7 @@ export default Plugin.define({
         name: "interact",
         options: ZEN_OPTIONS,
         description:
-          "Interact with an attached Zen Browser tab: click or type on @refs from snapshot, scroll, wait, or go back. Blocked actions (click/type/back) fail cleanly if Read-only mode is active.",
+          "Interact with an attached Zen Browser tab: click or type on @refs from snapshot, scroll, wait, or go back. Blocked actions (click/type/back) fail cleanly if Read-only mode is active. A click that opens a new tab opens it in the background, attached: use openedTabId when returned, otherwise list tabs.",
         input: Schema.Struct({
           tabId: Schema.optional(
             Schema.Number.annotate({ description: "Attached tabId (optional if unambiguous)" })
@@ -230,6 +234,8 @@ export default Plugin.define({
           title: Schema.optional(Schema.String),
           length: Schema.optional(Schema.Number),
           submitted: Schema.optional(Schema.Boolean),
+          openedTabId: Schema.optional(Schema.Number),
+          openedUrl: Schema.optional(Schema.String),
           target: Schema.optional(Schema.String),
           direction: Schema.optional(Schema.String),
           scrollTop: Schema.optional(Schema.Number),
@@ -253,7 +259,7 @@ export default Plugin.define({
         name: "screenshot",
         options: ZEN_OPTIONS,
         description:
-          "Capture a screenshot of an attached Zen Browser tab and save it to a temporary file. Returns the file path (inspect with the read tool only when needed).",
+          "Capture a screenshot of an attached Zen Browser tab, without showing it to the user, and save it to a temporary file. Returns the file path (inspect with the read tool only when needed).",
         input: Schema.Struct({
           tabId: Schema.optional(
             Schema.Number.annotate({ description: "Attached tabId (optional if unambiguous)" })

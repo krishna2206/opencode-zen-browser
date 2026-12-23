@@ -60,7 +60,11 @@ export async function resolveTargetTabId(
   if (list.tabs.length === 1) {
     return list.tabs[0].id;
   }
-  const active = list.tabs.filter((t) => t.active);
+  const agentTabs = list.tabs.filter((t) => t.openedByAgent);
+  if (agentTabs.length === 1) {
+    return agentTabs[0].id;
+  }
+  const active = agentTabs.length === 0 ? list.tabs.filter((t) => t.active) : [];
   if (active.length === 1) {
     return active[0].id;
   }

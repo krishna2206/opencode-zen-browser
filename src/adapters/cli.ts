@@ -31,7 +31,8 @@ Usage:
 Commands:
   tabs                                      List attached tabs and read-only status
   open <url> [--tab <id>] [--window <id>] [--active]
-                                            Open a background tab or navigate an attached tab
+                                            Open a background tab or navigate an attached tab (--active is
+                                            ignored unless the user allows foreground tabs in the popup)
   snapshot [--tab <id>] [--mode interactive|markdown] [--scope auto|main|body] [--max-chars <n>]
                                             Extract @ref DOM tree or readable Markdown
   click <@ref> [--tab <id>] [--wait-ms <n>] Click an interactive element from snapshot
@@ -46,7 +47,7 @@ Commands:
                                             Execute a same-site HTTP/GraphQL fetch inside the tab
   network [--filter <str>] [--limit <n>] [--clear] [--tab <id>]
                                             Read captured XHR/fetch requests on a tab
-  screenshot [--tab <id>]                   Save a PNG/JPEG capture to temp directory and print path
+  screenshot [--tab <id>]                   Capture a tab without showing it and print the PNG/JPEG path
   close <tabId>                             Close an agent-opened tab or detach a user tab
 
 Global options:

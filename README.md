@@ -8,6 +8,7 @@ Instead of launching a separate headless browser or copying cookies out of Zen, 
 
 - **Per-tab access control (`extension/`):** attach or detach individual tabs or an entire window from the toolbar popup. Unattached tabs stay invisible to the agent.
 - **Read-only switch:** blocks `click`, `type`, `back`, and non-`GET`/`HEAD` requests from the popup while still allowing snapshots, scrolling, waiting, and screenshots.
+- **Background by default:** the agent never takes your focus. Tabs open in the background, links it clicks open behind your tab, and screenshots use `tabs.captureTab` on the hidden tab. A popup switch allows foreground tabs when you want to watch (off by default, reset when Zen restarts).
 - **Multi-window & container aware:** `open` creates background tabs (`active: false`) inside the attached window and inherits non-default Zen container `cookieStoreId`s.
 - **Two snapshot modes:**
   - `interactive`: semantic DOM tree with `@1`, `@2` element refs and structured `elements` array (`role`, `name`, `value`, `checked`, etc.). Automatically scopes to an open modal dialog if present, otherwise `<main>`, otherwise `<body>`, and walks open Shadow DOMs.
@@ -28,7 +29,7 @@ Instead of launching a separate headless browser or copying cookies out of Zen, 
 | `tools.zen.interact({ ... })` | `zen-browser click / type / scroll / wait / back` | Interact with `@ref`s, wait for text, or go back |
 | `tools.zen.fetch({ url, ... })` | `zen-browser fetch <url>` | Execute an authenticated same-site HTTP/GraphQL request |
 | `tools.zen.network({ ... })` | `zen-browser network` | Inspect recent XHR/fetch requests captured on an attached tab |
-| `tools.zen.screenshot({ ... })` | `zen-browser screenshot` | Save a PNG/JPEG capture to a temp file and return its path |
+| `tools.zen.screenshot({ ... })` | `zen-browser screenshot` | Capture a tab without showing it and return the temp file path |
 | `tools.zen.close({ tabId })` | `zen-browser close <tabId>` | Close an agent-opened tab or detach a user-owned tab |
 
 ## Install
@@ -55,7 +56,7 @@ npm run install-host
 
 ### 2. Install the Zen Browser extension
 
-- **Permanent install (recommended):** open a signed `.xpi` (e.g. `opencode_zen_browser-0.1.1.xpi` from Releases, or signed locally via `web-ext sign --channel=unlisted`) in Zen Browser.
+- **Permanent install (recommended):** open a signed `.xpi` (e.g. `opencode_zen_browser-0.1.2.xpi` from Releases, or signed locally via `web-ext sign --channel=unlisted`) in Zen Browser.
 - **Temporary install (from git clone):** open `about:debugging#/runtime/this-firefox` in Zen -> **Load Temporary Add-on...** -> select `extension/manifest.json`.
 
 ### 3a. Connect to OpenCode 2

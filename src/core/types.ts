@@ -122,6 +122,8 @@ export interface InteractResult {
   title?: string;
   length?: number;
   submitted?: boolean;
+  openedTabId?: number;
+  openedUrl?: string;
   target?: string;
   direction?: string;
   scrollTop?: number;

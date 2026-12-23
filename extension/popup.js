@@ -37,6 +37,7 @@ const currentUrl = document.getElementById("currentUrl");
 const toggleTabBtn = document.getElementById("toggleTabBtn");
 const toggleWindowBtn = document.getElementById("toggleWindowBtn");
 const readOnlyCheck = document.getElementById("readOnlyCheck");
+const allowForegroundCheck = document.getElementById("allowForegroundCheck");
 const listTitle = document.getElementById("listTitle");
 const detachAllBtn = document.getElementById("detachAllBtn");
 const tabList = document.getElementById("tabList");
@@ -132,6 +133,7 @@ function render(state) {
     : `Toute la fenêtre (${scriptableCount})`;
 
   readOnlyCheck.checked = readOnly;
+  allowForegroundCheck.checked = state.allowForeground;
 
   const listableTabs = openTabs.filter((t) => t.scriptable || t.attached);
   listTitle.textContent = `Onglets ouverts · ${listableTabs.length}`;
@@ -234,6 +236,13 @@ toggleWindowBtn.addEventListener("click", () => {
 
 readOnlyCheck.addEventListener("change", () => {
   sendAction({ type: "popup:setReadOnly", readOnly: readOnlyCheck.checked });
+});
+
+allowForegroundCheck.addEventListener("change", () => {
+  sendAction({
+    type: "popup:setAllowForeground",
+    allowForeground: allowForegroundCheck.checked,
+  });
 });
 
 detachAllBtn.addEventListener("click", () => {

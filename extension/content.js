@@ -356,7 +356,28 @@ if (!globalThis.__opencodeZenLoaded) {
     }
   }
 
-  function performClick(ref) {
+  // Runs after the page's own click handlers, so links they already handle are left alone
+  function catchNewTabLink(run) {
+    let newTabUrl = null;
+    const onClick = (event) => {
+      if (event.defaultPrevented) return;
+      const link = event.composedPath().find((node) => node.tagName === "A" && node.href);
+      if (!link || link.hasAttribute("download") || link.relList.contains("opener")) return;
+      const target = link.target || document.querySelector("base[target]")?.target || "";
+      if (target.toLowerCase() !== "_blank" || !/^https?:/.test(link.href)) return;
+      event.preventDefault();
+      newTabUrl = link.href;
+    };
+    window.addEventListener("click", onClick);
+    try {
+      run();
+    } finally {
+      window.removeEventListener("click", onClick);
+    }
+    return newTabUrl;
+  }
+
+  function performClick(ref, interceptNewTab = false) {
     const { ref: normalized, el } = resolveRef(ref);
     el.scrollIntoView({ block: "center", inline: "nearest" });
     el.focus?.({ preventScroll: true });
@@ -370,10 +391,11 @@ if (!globalThis.__opencodeZenLoaded) {
     el.dispatchEvent(new MouseEvent("mousedown", opts));
     el.dispatchEvent(new MouseEvent("pointerup", opts));
     el.dispatchEvent(new MouseEvent("mouseup", opts));
-    el.click();
+    const newTabUrl = interceptNewTab ? catchNewTabLink(() => el.click()) : (el.click(), null);
 
     return {
       action: "click",
+      ...(newTabUrl ? { newTabUrl } : {}),
       ref: normalized,
       tag: el.tagName.toLowerCase(),
       label: getAccessibleName(el).slice(0, 100),
@@ -557,6 +579,26 @@ if (!globalThis.__opencodeZenLoaded) {
     };
   }
 
+  // Background tabs may not have loaded the lazy images in view, nor played their entrance animations
+  async function prepareCapture() {
+    const images = Array.from(document.images).filter((img) => {
+      if (img.complete && img.loading !== "lazy") return false;
+      const rect = img.getBoundingClientRect();
+      return rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
+    });
+    for (const img of images) img.loading = "eager";
+    const animations = document.getAnimations().filter(
+      (animation) =>
+        animation.playState === "running" &&
+        Number.isFinite(animation.effect?.getComputedTiming().endTime)
+    );
+    await Promise.allSettled([
+      ...images.map((img) => img.decode()),
+      ...animations.map((animation) => animation.finished),
+    ]);
+    return { ready: true };
+  }
+
   function isSameSiteUrl(targetUrl, currentUrl) {
     const page = new URL(currentUrl);
     if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") return false;
@@ -670,7 +712,7 @@ if (!globalThis.__opencodeZenLoaded) {
     }
 
     if (message.type === "zen:click") {
-      return Promise.resolve(performClick(message.ref));
+      return Promise.resolve(performClick(message.ref, message.interceptNewTab));
     }
 
     if (message.type === "zen:type") {
@@ -679,6 +721,10 @@ if (!globalThis.__opencodeZenLoaded) {
 
     if (message.type === "zen:scroll") {
       return Promise.resolve(performScroll(message.direction, message.amount, message.ref));
+    }
+
+    if (message.type === "zen:prepareCapture") {
+      return prepareCapture();
     }
 
     if (message.type === "zen:fetch") {
