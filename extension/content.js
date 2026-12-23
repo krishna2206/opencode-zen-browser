@@ -434,42 +434,109 @@ if (!globalThis.__opencodeZenLoaded) {
     };
   }
 
+  function isScrollableY(el, minHeight = 80) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (el.clientHeight < minHeight || el.clientWidth <= 0) return false;
+    if (el.scrollHeight <= el.clientHeight + 5) return false;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    return (
+      style.overflowY === "auto" ||
+      style.overflowY === "scroll" ||
+      style.overflowY === "overlay"
+    );
+  }
+
+  function findScrollableAncestor(el) {
+    let cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (isScrollableY(cur, 40)) return cur;
+      cur = cur.parentElement || cur.getRootNode?.()?.host || null;
+    }
+    return null;
+  }
+
+  function findScrollContainerInRoot(root, minHeight = 80) {
+    if (!root || typeof root.querySelectorAll !== "function") return null;
+    let best = isScrollableY(root, minHeight) ? root : null;
+    let bestArea = best ? best.clientWidth * best.clientHeight : 0;
+
+    function scan(scope) {
+      for (const el of scope.querySelectorAll("*")) {
+        if (isScrollableY(el, minHeight)) {
+          const area = el.clientWidth * el.clientHeight;
+          if (area > bestArea) {
+            bestArea = area;
+            best = el;
+          }
+        }
+        if (el.shadowRoot) {
+          scan(el.shadowRoot);
+        }
+      }
+    }
+
+    scan(root);
+    return best;
+  }
+
   function findMainScrollContainer() {
+    const dialogs = findVisibleDialogs(document);
+    if (dialogs.length > 0) {
+      const dialog = dialogs[dialogs.length - 1];
+      const dialogScroller =
+        findScrollContainerInRoot(dialog, 80) || findScrollableAncestor(dialog);
+      if (dialogScroller) {
+        return { el: dialogScroller, kind: "dialog" };
+      }
+    }
+
     const root = document.scrollingElement || document.documentElement;
     if (root && root.scrollHeight > (window.innerHeight || root.clientHeight) + 20) {
       return null;
     }
-    let best = null;
-    let bestArea = 0;
-    for (const el of document.querySelectorAll("*")) {
-      if (el.clientHeight < 150 || el.scrollHeight <= el.clientHeight + 20) continue;
-      const style = getComputedStyle(el);
-      if (style.overflowY !== "auto" && style.overflowY !== "scroll") continue;
-      const area = el.clientWidth * el.clientHeight;
-      if (area > bestArea) {
-        bestArea = area;
-        best = el;
-      }
-    }
-    return best;
+
+    const pageScroller = findScrollContainerInRoot(document, 150);
+    return pageScroller ? { el: pageScroller, kind: "container" } : null;
   }
 
   function scrollElement(el, direction, delta) {
-    if (direction === "top") el.scrollTop = 0;
-    else if (direction === "bottom") el.scrollTop = el.scrollHeight;
-    else if (direction === "up") el.scrollTop = Math.max(0, el.scrollTop - delta);
-    else el.scrollTop = Math.min(el.scrollHeight, el.scrollTop + delta);
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    let nextTop;
+    if (direction === "top") nextTop = 0;
+    else if (direction === "bottom") nextTop = maxTop;
+    else if (direction === "up") nextTop = Math.max(0, el.scrollTop - delta);
+    else nextTop = Math.min(maxTop, el.scrollTop + delta);
+
+    if (typeof el.scrollTo === "function") {
+      el.scrollTo({ top: nextTop, behavior: "instant" });
+    } else {
+      el.scrollTop = nextTop;
+    }
   }
 
   function performScroll(direction = "down", amount = 600, ref) {
     const delta = Math.abs(Number(amount) || 600);
-    const target = ref ? resolveRef(ref).el : findMainScrollContainer();
+    let target = null;
+    let targetLabel = "container";
+
+    if (ref) {
+      const resolved = resolveRef(ref).el;
+      target = findScrollableAncestor(resolved) || resolved;
+      targetLabel = ref;
+    } else {
+      const found = findMainScrollContainer();
+      if (found) {
+        target = found.el;
+        targetLabel = found.kind;
+      }
+    }
 
     if (target) {
       scrollElement(target, direction, delta);
       return {
         action: "scroll",
-        target: ref || "container",
+        target: targetLabel,
         tag: target.tagName.toLowerCase(),
         direction,
         scrollTop: Math.round(target.scrollTop),

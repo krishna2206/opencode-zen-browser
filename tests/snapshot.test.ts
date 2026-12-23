@@ -309,4 +309,164 @@ describe("extension content script snapshot and interactions", () => {
       Object.assign(globalThis, prevGlobals);
     }
   });
+
+  test("scrolls open dialog container instead of background window, and resolves scrollable ancestor for ref", async () => {
+    const html = `
+      <!doctype html>
+      <html>
+        <head><title>Feed</title></head>
+        <body>
+          <main>
+            <div id="side-panel" style="overflow-y:auto">
+              <button id="side-btn">Load more comments</button>
+            </div>
+          </main>
+          <div id="modal-root" role="dialog" aria-modal="true">
+            <h2>Comments</h2>
+            <div id="dialog-scroller" style="overflow-y:auto">
+              <p>Comment thread body</p>
+              <button id="dialog-btn">Reply</button>
+            </div>
+          </div>
+        </body>
+      </html>
+    `;
+
+    const { window, document, Node, Event, HTMLInputElement, HTMLTextAreaElement } =
+      parseHTML(html);
+
+    let windowScrolled = 0;
+    Object.assign(window, {
+      innerHeight: 800,
+      scrollY: 0,
+      scrollTo: () => {
+        windowScrolled++;
+      },
+      scrollBy: () => {
+        windowScrolled++;
+      },
+    });
+
+    Object.defineProperties(document.documentElement, {
+      clientHeight: { value: 800, configurable: true },
+      scrollHeight: { value: 3000, configurable: true },
+    });
+
+    for (const el of document.querySelectorAll("*")) {
+      (el as unknown as { getBoundingClientRect: () => { width: number; height: number; left: number; top: number } }).getBoundingClientRect = () => ({
+        width: 400,
+        height: 40,
+        left: 0,
+        top: 0,
+      });
+    }
+
+    const dialogScroller = document.getElementById("dialog-scroller")!;
+    Object.defineProperties(dialogScroller, {
+      clientWidth: { value: 500, configurable: true },
+      clientHeight: { value: 400, configurable: true },
+      scrollHeight: { value: 1800, configurable: true },
+      scrollTop: { value: 0, writable: true, configurable: true },
+    });
+
+    const sidePanel = document.getElementById("side-panel")!;
+    Object.defineProperties(sidePanel, {
+      clientWidth: { value: 360, configurable: true },
+      clientHeight: { value: 500, configurable: true },
+      scrollHeight: { value: 2200, configurable: true },
+      scrollTop: { value: 0, writable: true, configurable: true },
+    });
+
+    const sideBtn = document.getElementById("side-btn")!;
+    Object.defineProperties(sideBtn, {
+      clientWidth: { value: 140, configurable: true },
+      clientHeight: { value: 32, configurable: true },
+      scrollHeight: { value: 32, configurable: true },
+      scrollTop: { value: 0, writable: true, configurable: true },
+    });
+
+    const prevGlobals = {
+      document: globalThis.document,
+      window: globalThis.window,
+      location: globalThis.location,
+      Node: globalThis.Node,
+      CSS: globalThis.CSS,
+      getComputedStyle: globalThis.getComputedStyle,
+      browser: (globalThis as Record<string, unknown>).browser,
+      __opencodeZenLoaded: (globalThis as Record<string, unknown>).__opencodeZenLoaded,
+    };
+
+    try {
+      let listener: ((msg: unknown) => Promise<unknown> | undefined) | null = null;
+      Object.assign(globalThis, {
+        document,
+        window,
+        location: { href: "https://example.com/post/1" },
+        Node,
+        Event,
+        MouseEvent: Event,
+        KeyboardEvent: Event,
+        HTMLInputElement,
+        HTMLTextAreaElement,
+        CSS: { escape: (s: string) => s },
+        getComputedStyle: (el: Element) => {
+          const styleAttr = el.getAttribute("style") || "";
+          return {
+            display: styleAttr.includes("display:none") ? "none" : "block",
+            visibility: "visible",
+            opacity: "1",
+            overflowY: styleAttr.includes("overflow-y:auto") ? "auto" : "visible",
+          };
+        },
+        browser: {
+          runtime: {
+            onMessage: {
+              addListener: (fn: (msg: unknown) => Promise<unknown> | undefined) => {
+                listener = fn;
+              },
+            },
+          },
+        },
+        __opencodeZenLoaded: false,
+      });
+
+      const scriptPath = path.resolve(import.meta.dir, "../extension/content.js");
+      new Function(fs.readFileSync(scriptPath, "utf8"))();
+
+      // 1. No ref: should scroll open dialog's inner container, not the scrollable window
+      const dlgScroll = (await listener!({
+        type: "zen:scroll",
+        direction: "down",
+        amount: 500,
+      })) as { target: string; scrollTop: number; scrollHeight: number };
+
+      expect(dlgScroll.target).toBe("dialog");
+      expect(dlgScroll.scrollTop).toBe(500);
+      expect(dlgScroll.scrollHeight).toBe(1800);
+      expect(windowScrolled).toBe(0);
+
+      // 2. Hide dialog, snapshot main, then scroll using ref of child button inside side-panel
+      document.getElementById("modal-root")!.setAttribute("style", "display:none");
+      const snap = (await listener!({
+        type: "zen:snapshot",
+        mode: "interactive",
+        scope: "main",
+      })) as { elements: Array<{ ref: string; name: string }> };
+      const btnRef = snap.elements.find((e) => e.name === "Load more comments")!.ref;
+
+      const panelScroll = (await listener!({
+        type: "zen:scroll",
+        direction: "down",
+        amount: 450,
+        ref: btnRef,
+      })) as { target: string; scrollTop: number; scrollHeight: number };
+
+      expect(panelScroll.target).toBe(btnRef);
+      expect(panelScroll.scrollTop).toBe(450);
+      expect(panelScroll.scrollHeight).toBe(2200);
+      expect((sidePanel as unknown as { scrollTop: number }).scrollTop).toBe(450);
+    } finally {
+      Object.assign(globalThis, prevGlobals);
+    }
+  });
 });

@@ -51,5 +51,7 @@ Controls only the Zen Browser tabs explicitly attached by the user (or opened vi
 
 - Pass `--json` to any command when structured output is needed.
 - Combine sequential steps in one shell command with `&&` to save turns.
+- `zen-browser scroll down` automatically scrolls an open modal/dialog if it has a scrollable container; for a specific side panel or list (e.g. comments pane), pass `--ref <@ref>` targeting any element inside that panel to scroll its nearest scrollable ancestor.
+- For long pages or comment threads, raise `--max-chars 20000` on `snapshot` (DOM text inside the open dialog is returned without needing to scroll if already loaded) and click "View more" / filter controls before scrolling.
 - If multiple tabs are attached and none is uniquely active, pass `--tab <id>` explicitly.
 - If `zen-browser` reports the bridge is unavailable, ensure Zen Browser is running, the extension is installed, and `node host/install.mjs` was run on this machine.
