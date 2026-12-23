@@ -9,6 +9,7 @@ Instead of launching a separate headless browser or copying cookies out of Zen, 
 - **Per-tab access control (`extension/`):** attach or detach individual tabs or an entire window from the toolbar popup. Unattached tabs stay invisible to the agent.
 - **Read-only switch:** blocks `click`, `type`, `back`, and non-`GET`/`HEAD` requests from the popup while still allowing snapshots, scrolling, waiting, and screenshots.
 - **Background by default:** the agent never takes your focus. Tabs open in the background, links it clicks open behind your tab, and screenshots use `tabs.captureTab` on the hidden tab. A popup switch allows foreground tabs when you want to watch (off by default, reset when Zen restarts).
+- **Visible, safe control:** a page the agent acts on shows a glowing edge and ignores the user's clicks and typing (scrolling and browser shortcuts still work). "Reprendre la main" hands the page over, for a login or a captcha, and the agent can only read it until it is given back. Tabs you attached unlock after 30 s without agent action. The halo never appears in screenshots or snapshots, and a popup switch turns it off.
 - **Multi-window & container aware:** `open` creates background tabs (`active: false`) inside the attached window and inherits non-default Zen container `cookieStoreId`s.
 - **Two snapshot modes:**
   - `interactive`: semantic DOM tree with `@1`, `@2` element refs and structured `elements` array (`role`, `name`, `value`, `checked`, etc.). Automatically scopes to an open modal dialog if present, otherwise `<main>`, otherwise `<body>`, and walks open Shadow DOMs.
@@ -56,7 +57,7 @@ npm run install-host
 
 ### 2. Install the Zen Browser extension
 
-- **Permanent install (recommended):** open a signed `.xpi` (e.g. `opencode_zen_browser-0.1.2.xpi` from Releases, or signed locally via `web-ext sign --channel=unlisted`) in Zen Browser.
+- **Permanent install (recommended):** open a signed `.xpi` (e.g. `opencode_zen_browser-0.2.0.xpi` from Releases, or signed locally via `web-ext sign --channel=unlisted`) in Zen Browser.
 - **Temporary install (from git clone):** open `about:debugging#/runtime/this-firefox` in Zen -> **Load Temporary Add-on...** -> select `extension/manifest.json`.
 
 ### 3a. Connect to OpenCode 2
@@ -111,7 +112,7 @@ Set up https://github.com/krishna2206/opencode-zen-browser for Claude Code and Z
 
 ## Architecture
 
-- `extension/` — WebExtension MV3 (`manifest.json`, `background.js`, `content.js`, `popup.html`, `popup.css`, `popup.js`)
+- `extension/` — WebExtension MV3 (`manifest.json`, `background.js`, `content.js`, `overlay.js`, `popup.html`, `popup.css`, `popup.js`)
 - `host/` — Native Messaging stdio-to-UNIX-socket multiplexer (`protocol.mjs`, `bridge.mjs`, `install.mjs`), listening on `~/.cache/opencode-zen-browser/bridge.sock` (`chmod 0600`)
 - `src/core/` — Shared agent-agnostic logic (`client.ts`, `types.ts`, `markdown.ts`, `actions.ts`)
 - `src/adapters/` — Thin agent frontends (`opencode.ts` for OpenCode 2 Code Mode, `cli.ts` for `zen-browser`)

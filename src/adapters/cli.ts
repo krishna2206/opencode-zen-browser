@@ -147,7 +147,7 @@ export async function runCli(argv: string[], io: CliIo = DEFAULT_IO): Promise<nu
       } else {
         const lines = [`Attached tabs: ${res.tabs.length} (readOnly: ${res.readOnly})`];
         for (const t of res.tabs) {
-          const flags = [t.active ? "active" : null, t.openedByAgent ? "agent" : null].filter(Boolean);
+          const flags = [t.active ? "active" : null, t.openedByAgent ? "agent" : null, t.userControl ? "user control" : null].filter(Boolean);
           const flagStr = flags.length > 0 ? ` [${flags.join(", ")}]` : "";
           lines.push(`- tabId=${t.tabId} (windowId=${t.windowId})${flagStr}: ${t.title || "(untitled)"} — ${t.url}`);
         }

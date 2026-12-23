@@ -56,5 +56,7 @@ The user keeps browsing while you work, so stay in the background: every command
 - `zen-browser scroll down` automatically scrolls an open modal/dialog if it has a scrollable container; for a specific side panel or list (e.g. comments pane), pass `--ref <@ref>` targeting any element inside that panel to scroll its nearest scrollable ancestor.
 - For long pages or comment threads, raise `--max-chars 20000` on `snapshot` (DOM text inside the open dialog is returned without needing to scroll if already loaded) and click "View more" / filter controls before scrolling.
 - Without `--tab`, commands target the only attached tab, else the only tab you opened, else the active tab. Pass `--tab <id>` whenever several tabs are attached.
+- Pages you act on show a halo and ignore the user's clicks. When you hit a login, captcha or 2FA step, ask the user to press "Reprendre la main" on the page, then "Rendre à OpenCode" when done.
+- `USER_HAS_CONTROL` means the user took the page over: you can still read it (`snapshot`, `screenshot`), but stop acting on it and wait for them.
 - A click that opens a new tab opens it in the background, already attached: use the returned `openedTabId`, or run `zen-browser tabs`.
 - If `zen-browser` reports the bridge is unavailable, ensure Zen Browser is running, the extension is installed, and `node host/install.mjs` was run on this machine.

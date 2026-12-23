@@ -21,6 +21,7 @@ const TabOutput = Schema.Struct({
   url: Schema.String,
   active: Schema.Boolean,
   openedByAgent: Schema.Boolean,
+  userControl: Schema.optional(Schema.Boolean),
 });
 
 const SnapshotElementOutput = Schema.Struct({
@@ -57,7 +58,7 @@ export default Plugin.define({
         name: "tabs",
         options: ZEN_OPTIONS,
         description:
-          "List Zen Browser tabs currently attached/authorized for the agent, along with bridge status and read-only mode.",
+          "List Zen Browser tabs currently attached/authorized for the agent, along with bridge status and read-only mode. userControl marks a tab the user took over: read it, but do not act on it.",
         input: Schema.Struct({}),
         output: Schema.Struct({
           bridgeConnected: Schema.Boolean,
@@ -183,7 +184,7 @@ export default Plugin.define({
         name: "interact",
         options: ZEN_OPTIONS,
         description:
-          "Interact with an attached Zen Browser tab: click or type on @refs from snapshot, scroll, wait, or go back. Blocked actions (click/type/back) fail cleanly if Read-only mode is active. A click that opens a new tab opens it in the background, attached: use openedTabId when returned, otherwise list tabs.",
+          "Interact with an attached Zen Browser tab: click or type on @refs from snapshot, scroll, wait, or go back. Blocked actions (click/type/back) fail cleanly if Read-only mode is active. A click that opens a new tab opens it in the background, attached: use openedTabId when returned, otherwise list tabs. On USER_HAS_CONTROL, stop acting on that tab and tell the user what you need (login, captcha, 2FA...).",
         input: Schema.Struct({
           tabId: Schema.optional(
             Schema.Number.annotate({ description: "Attached tabId (optional if unambiguous)" })

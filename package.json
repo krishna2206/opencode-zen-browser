@@ -1,6 +1,6 @@
 {
   "name": "opencode-zen-browser",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "type": "module",
   "description": "OpenCode 2 plugin and Zen Browser companion extension for human-paced web exploration.",
   "main": "./dist/index.js",

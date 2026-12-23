@@ -4,6 +4,7 @@ let port = null;
 let reconnectTimer = null;
 let readOnly = false;
 let allowForeground = false;
+let showOverlay = true;
 
 const attachedTabs = new Set();
 const agentOpenedTabs = new Set();
@@ -17,6 +18,12 @@ const windowsToSendBack = new Set();
 let focusedWindowId = browser.windows.WINDOW_ID_NONE;
 let previousWindowId = browser.windows.WINDOW_ID_NONE;
 let blurredAt = null;
+
+// Tabs driven by the agent: tabId -> { state: "act" | "wait" | "user", timer }
+const IDLE_AFTER_MS = 5000;
+const RELEASE_USER_TAB_AFTER_MS = 30_000;
+const controlledTabs = new Map();
+const FRAME_LOCK_CSS = "iframe, frame, object, embed { pointer-events: none !important; }";
 
 const MAX_NETWORK_ENTRIES_PER_TAB = 80;
 const networkLogs = new Map();
@@ -155,6 +162,7 @@ function formatTabInfo(tab) {
     active: Boolean(tab.active),
     attached: attachedTabs.has(tab.id),
     openedByAgent: agentOpenedTabs.has(tab.id),
+    userControl: isUserControlled(tab.id),
     scriptable: isScriptableUrl(tab.url),
   };
 }
@@ -183,6 +191,7 @@ async function getPopupState() {
     bridgeConnected: port !== null,
     readOnly,
     allowForeground,
+    showOverlay,
     windowId,
     windowAttached: windowId !== null && attachedWindows.has(windowId),
     attachedCount: attachedTabs.size,
@@ -236,6 +245,68 @@ async function ensureTabLoaded(tab) {
   });
 }
 
+function isUserControlled(tabId) {
+  return controlledTabs.get(tabId)?.state === "user";
+}
+
+function requireAgentControl(tabId) {
+  if (!isUserControlled(tabId)) return;
+  throw makeError(
+    "USER_HAS_CONTROL",
+    `The user took control of tab ${tabId}. You can still read it, but stop acting on it: tell the user what you need and wait until they press "Rendre à OpenCode".`
+  );
+}
+
+// Reading a tab the user attached must not lock it: only acting on it takes control
+async function noteAgentActivity(tabId, { takeControl = true } = {}) {
+  const current = controlledTabs.get(tabId);
+  if (!showOverlay || current?.state === "user" || (!current && !takeControl)) return;
+  await setControl(tabId, "act");
+}
+
+async function setControl(tabId, state) {
+  const previous = controlledTabs.get(tabId);
+  clearTimeout(previous?.timer);
+  const entry = { state };
+  if (state === "act") {
+    entry.timer = setTimeout(() => setControl(tabId, "wait"), IDLE_AFTER_MS);
+  } else if (state === "wait" && !agentOpenedTabs.has(tabId)) {
+    entry.timer = setTimeout(() => releaseControl(tabId), RELEASE_USER_TAB_AFTER_MS - IDLE_AFTER_MS);
+  }
+  controlledTabs.set(tabId, entry);
+  if (previous?.state !== state) await syncOverlay(tabId);
+}
+
+function releaseControl(tabId) {
+  if (!controlledTabs.has(tabId)) return;
+  clearTimeout(controlledTabs.get(tabId).timer);
+  controlledTabs.delete(tabId);
+  syncOverlay(tabId);
+}
+
+async function syncOverlay(tabId) {
+  const state = controlledTabs.get(tabId)?.state ?? "off";
+  const locked = state === "act" || state === "wait";
+  const frameLock = { target: { tabId }, css: FRAME_LOCK_CSS, origin: "USER" };
+  try {
+    if (state !== "off") {
+      await browser.scripting.executeScript({ target: { tabId }, files: ["overlay.js"] });
+    }
+    await browser.tabs.sendMessage(tabId, { type: "zen:overlay", state });
+    // Clicks inside embedded frames never reach the page's own listeners
+    await browser.scripting.removeCSS(frameLock).catch(() => {});
+    if (locked) await browser.scripting.insertCSS(frameLock);
+  } catch {
+    // Page still loading, protected or closed: synced again once it loads
+  }
+}
+
+function detachTab(tabId) {
+  attachedTabs.delete(tabId);
+  networkLogs.delete(tabId);
+  releaseControl(tabId);
+}
+
 async function openAgentTab(createProperties) {
   const created = await browser.tabs.create({ active: false, ...createProperties });
   attachedTabs.add(created.id);
@@ -287,6 +358,18 @@ async function waitForStableRender(tabId) {
     browser.tabs.sendMessage(tabId, { type: "zen:prepareCapture" }).catch(() => {}),
     delay(2500),
   ]);
+}
+
+async function captureWithoutOverlay(tab) {
+  const setHidden = (hidden) =>
+    browser.tabs.sendMessage(tab.id, { type: "zen:overlayHidden", hidden }).catch(() => {});
+  if (!controlledTabs.has(tab.id)) return captureTabImage(tab);
+  await setHidden(true);
+  try {
+    return await captureTabImage(tab);
+  } finally {
+    setHidden(false);
+  }
 }
 
 async function captureTabImage(tab) {
@@ -404,11 +487,13 @@ async function handleRpcRequest(method, params) {
 
     if (typeof params.tabId === "number") {
       await requireAttachedTab(params.tabId, { load: false });
+      requireAgentControl(params.tabId);
       await browser.tabs.update(params.tabId, {
         url,
         ...(allowForeground && params.active === true ? { active: true } : {}),
       });
       const updated = await waitForTabComplete(params.tabId);
+      await noteAgentActivity(params.tabId);
       return formatTabInfo(updated || (await browser.tabs.get(params.tabId)));
     }
 
@@ -423,26 +508,28 @@ async function handleRpcRequest(method, params) {
     });
 
     const loaded = await waitForTabComplete(created.id);
+    await noteAgentActivity(created.id);
     return formatTabInfo(loaded || created);
   }
 
   if (method === "tabs.close") {
     const tabId = params?.tabId;
     await requireAttachedTab(tabId, { load: false });
-    networkLogs.delete(tabId);
     if (agentOpenedTabs.has(tabId)) {
-      attachedTabs.delete(tabId);
+      requireAgentControl(tabId);
+      detachTab(tabId);
       agentOpenedTabs.delete(tabId);
       await browser.tabs.remove(tabId);
       return { action: "closed", tabId };
     }
-    attachedTabs.delete(tabId);
+    detachTab(tabId);
     await updateBadgeForTab(tabId);
     return { action: "detached", tabId };
   }
 
   if (method === "tabs.snapshot") {
     const tab = await requireAttachedTab(params?.tabId);
+    await noteAgentActivity(tab.id, { takeControl: false });
     await ensureContentScript(tab.id);
     const mode = params?.mode === "markdown" ? "markdown" : "interactive";
     const result = await browser.tabs.sendMessage(tab.id, {
@@ -466,6 +553,8 @@ async function handleRpcRequest(method, params) {
     if (readOnly && (action === "click" || action === "type" || action === "back")) {
       throw makeError("READ_ONLY", "Extension is in read-only mode (click, type, back are blocked)");
     }
+    if (action !== "wait") requireAgentControl(tab.id);
+    await noteAgentActivity(tab.id, { takeControl: action !== "wait" });
 
     if (action === "back") {
       await browser.tabs.goBack(tab.id);
@@ -517,6 +606,7 @@ async function handleRpcRequest(method, params) {
           cookieStoreId: tab.cookieStoreId,
         });
         const loaded = await waitForTabComplete(created.id);
+        await noteAgentActivity(created.id);
         actionResult.openedTabId = created.id;
         actionResult.openedUrl = loaded?.url || newTabUrl;
       }
@@ -548,6 +638,7 @@ async function handleRpcRequest(method, params) {
 
   if (method === "tabs.screenshot") {
     const tab = await requireAttachedTab(params?.tabId);
+    await noteAgentActivity(tab.id, { takeControl: false });
     let previousActiveId = null;
 
     if (allowForeground && !tab.active) {
@@ -565,7 +656,7 @@ async function handleRpcRequest(method, params) {
         windowId: tab.windowId,
         title: tab.title,
         url: tab.url,
-        ...(await captureTabImage(tab)),
+        ...(await captureWithoutOverlay(tab)),
       };
     } finally {
       if (previousActiveId !== null) {
@@ -590,7 +681,9 @@ async function handleRpcRequest(method, params) {
         `Extension is in read-only mode (${httpMethod} requests are blocked; only GET/HEAD allowed)`
       );
     }
+    if (httpMethod !== "GET" && httpMethod !== "HEAD") requireAgentControl(tab.id);
 
+    await noteAgentActivity(tab.id, { takeControl: false });
     await ensureContentScript(tab.id);
     const res = await browser.tabs.sendMessage(tab.id, {
       type: "zen:fetch",
@@ -702,7 +795,13 @@ if (browser.webRequest) {
   }, filterSpec);
 }
 
-browser.runtime.onMessage.addListener((message) => {
+browser.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === "overlay:takeOver" || message?.type === "overlay:giveBack") {
+    if (controlledTabs.has(sender.tab?.id)) {
+      setControl(sender.tab.id, message.type === "overlay:takeOver" ? "user" : "wait");
+    }
+    return;
+  }
   if (!message || typeof message !== "object" || !String(message.type || "").startsWith("popup:")) {
     return;
   }
@@ -711,8 +810,7 @@ browser.runtime.onMessage.addListener((message) => {
     if (message.type === "popup:toggleTab") {
       const tabId = message.tabId;
       if (attachedTabs.has(tabId)) {
-        attachedTabs.delete(tabId);
-        networkLogs.delete(tabId);
+        detachTab(tabId);
       } else {
         const tab = await browser.tabs.get(tabId).catch(() => null);
         if (tab && isScriptableUrl(tab.url)) {
@@ -726,8 +824,7 @@ browser.runtime.onMessage.addListener((message) => {
       if (attachedWindows.has(windowId)) {
         attachedWindows.delete(windowId);
         for (const tab of winTabs) {
-          attachedTabs.delete(tab.id);
-          networkLogs.delete(tab.id);
+          detachTab(tab.id);
         }
       } else {
         attachedWindows.add(windowId);
@@ -743,10 +840,13 @@ browser.runtime.onMessage.addListener((message) => {
       await refreshAllBadges();
     } else if (message.type === "popup:setAllowForeground") {
       allowForeground = Boolean(message.allowForeground);
+    } else if (message.type === "popup:setShowOverlay") {
+      showOverlay = Boolean(message.showOverlay);
+      await browser.storage.local.set({ showOverlay });
+      if (!showOverlay) [...controlledTabs.keys()].forEach(releaseControl);
     } else if (message.type === "popup:detachAll") {
-      attachedTabs.clear();
+      [...attachedTabs].forEach(detachTab);
       attachedWindows.clear();
-      networkLogs.clear();
       await refreshAllBadges();
     }
 
@@ -761,6 +861,7 @@ browser.tabs.onCreated.addListener(async (tab) => {
     agentOpenedTabs.add(tab.id);
     updateBadgeForTab(tab.id);
     if (!allowForeground) giveFocusBack(tab);
+    noteAgentActivity(tab.id);
   } else if (attachedWindows.has(tab.windowId) && isScriptableUrl(tab.url)) {
     attachedTabs.add(tab.id);
     updateBadgeForTab(tab.id);
@@ -772,15 +873,18 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     attachedTabs.add(tabId);
     updateBadgeForTab(tabId);
   }
+  // A new page starts without the overlay
+  if (controlledTabs.has(tabId) && (changeInfo.url || changeInfo.status === "complete")) {
+    syncOverlay(tabId);
+  }
   if (changeInfo.status === "complete" && attachedTabs.has(tabId)) {
     updateBadgeForTab(tabId);
   }
 });
 
 browser.tabs.onRemoved.addListener((tabId) => {
-  attachedTabs.delete(tabId);
+  detachTab(tabId);
   agentOpenedTabs.delete(tabId);
-  networkLogs.delete(tabId);
   agentActionDeadlines.delete(tabId);
   tabsToSendBack.delete(tabId);
 });
@@ -813,6 +917,10 @@ browser.windows.onRemoved.addListener((windowId) => {
 browser.windows.getLastFocused().then((win) => {
   if (win.focused) focusedWindowId = win.id;
 }).catch(() => {});
+
+browser.storage.local.get({ showOverlay: true }).then((stored) => {
+  showOverlay = stored.showOverlay;
+});
 
 connectBridge();
 refreshAllBadges();

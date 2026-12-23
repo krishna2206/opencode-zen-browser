@@ -31,11 +31,12 @@ export function toTabSummary(tab: TabInfo): TabSummary {
     url: tab.url,
     active: tab.active,
     openedByAgent: tab.openedByAgent,
+    ...(tab.userControl ? { userControl: true } : {}),
   };
 }
 
 export function formatTabLine(tab: TabInfo): string {
-  const flags = [tab.active ? "active" : null, tab.openedByAgent ? "agent" : null].filter(Boolean);
+  const flags = [tab.active ? "active" : null, tab.openedByAgent ? "agent" : null, tab.userControl ? "user control" : null].filter(Boolean);
   const flagStr = flags.length > 0 ? ` [${flags.join(", ")}]` : "";
   return `- tabId=${tab.id} (windowId=${tab.windowId})${flagStr}: ${tab.title || "(untitled)"} — ${tab.url}`;
 }

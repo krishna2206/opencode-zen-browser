@@ -8,6 +8,7 @@ export interface TabInfo {
   active: boolean;
   attached: boolean;
   openedByAgent: boolean;
+  userControl?: boolean;
   scriptable: boolean;
 }
 
@@ -18,6 +19,7 @@ export interface TabSummary {
   url: string;
   active: boolean;
   openedByAgent: boolean;
+  userControl?: boolean;
 }
 
 export interface TabsListResult {

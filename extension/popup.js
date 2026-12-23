@@ -38,6 +38,7 @@ const toggleTabBtn = document.getElementById("toggleTabBtn");
 const toggleWindowBtn = document.getElementById("toggleWindowBtn");
 const readOnlyCheck = document.getElementById("readOnlyCheck");
 const allowForegroundCheck = document.getElementById("allowForegroundCheck");
+const showOverlayCheck = document.getElementById("showOverlayCheck");
 const listTitle = document.getElementById("listTitle");
 const detachAllBtn = document.getElementById("detachAllBtn");
 const tabList = document.getElementById("tabList");
@@ -134,6 +135,7 @@ function render(state) {
 
   readOnlyCheck.checked = readOnly;
   allowForegroundCheck.checked = state.allowForeground;
+  showOverlayCheck.checked = state.showOverlay;
 
   const listableTabs = openTabs.filter((t) => t.scriptable || t.attached);
   listTitle.textContent = `Onglets ouverts · ${listableTabs.length}`;
@@ -243,6 +245,10 @@ allowForegroundCheck.addEventListener("change", () => {
     type: "popup:setAllowForeground",
     allowForeground: allowForegroundCheck.checked,
   });
+});
+
+showOverlayCheck.addEventListener("change", () => {
+  sendAction({ type: "popup:setShowOverlay", showOverlay: showOverlayCheck.checked });
 });
 
 detachAllBtn.addEventListener("click", () => {
