@@ -57,7 +57,7 @@ npm run install-host
 
 ### 2. Install the Zen Browser extension
 
-- **Permanent install (recommended):** open a signed `.xpi` (e.g. `opencode_zen_browser-0.2.0.xpi` from Releases, or signed locally via `web-ext sign --channel=unlisted`) in Zen Browser.
+- **Permanent install (recommended):** open a signed `.xpi` (e.g. `opencode_zen_browser-0.2.1.xpi` from Releases, or signed locally via `web-ext sign --channel=unlisted`) in Zen Browser.
 - **Temporary install (from git clone):** open `about:debugging#/runtime/this-firefox` in Zen -> **Load Temporary Add-on...** -> select `extension/manifest.json`.
 
 ### 3a. Connect to OpenCode 2

@@ -1,6 +1,6 @@
 {
   "name": "zen-browser",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Explore and interact with attached Zen Browser tabs (DOM snapshots, interactions, same-site fetch, passive network capture) via the zen-browser CLI.",
   "author": {
     "name": "Fitiavana Anhy Krishna",

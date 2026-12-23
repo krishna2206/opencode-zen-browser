@@ -24,7 +24,8 @@ if (!globalThis.__opencodeZenOverlayLoaded) {
       opacity: 0;
     }
     @keyframes swap { from { opacity: 0 } to { opacity: 1 } }
-    [data-state="act"][data-visible] .turned { animation: swap 3.2s ease-in-out infinite alternate; }
+    /* Stepped to about 10 repaints per second: a smooth fade costs about three times more CPU */
+    [data-state="act"][data-visible] .turned { animation: swap 3.2s steps(32) infinite alternate; }
     [data-state="wait"] .glow { opacity: .36; }
     [data-state="user"] .glow { opacity: 0; }
 
